@@ -311,11 +311,23 @@ export async function probeWebrtc(url: string, timeoutMs: number): Promise<boole
   }
 }
 
-/** 是否为安全上下文（WebRTC 在 http 非 localhost 下不可用）。 */
+/** 是否为安全上下文（https，或 http 下的 localhost / 127.0.0.1）。 */
 export function isPlayableSecureContext(): boolean {
-  // isSecureContext 在 https、以及 http 下的 localhost / 127.0.0.1 / [::1] 均为 true，
-  // 与「http 且非本机」才剔除 webrtc 的口径一致，无需再自行判断 host。
+  // isSecureContext 在 https、以及 http 下的 localhost / 127.0.0.1 / [::1] 均为 true。
   return window.isSecureContext
+}
+
+/**
+ * 该浏览器是否具备 WHEP 播放能力。
+ *
+ * 只看 RTCPeerConnection 是否存在，**不以 isSecureContext 为准**：
+ * getUserMedia / getDisplayMedia 才强制要求安全上下文（采集摄像头麦克风属于高权限），
+ * 而 WHEP 是纯接收、不采集任何本地设备，RTCPeerConnection 本身并非安全上下文特性。
+ * 早期按 isSecureContext 把 webrtc 从候选里剔除，会导致 http 跨主机访问时
+ * 用户设的首选协议 webrtc 被静默丢弃、永远落到 hls（延迟从亚秒级变成 2~6s）。
+ */
+export function canUseWebRTC(): boolean {
+  return typeof window !== 'undefined' && typeof window.RTCPeerConnection === 'function'
 }
 
 /**

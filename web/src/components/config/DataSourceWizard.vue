@@ -46,6 +46,13 @@ const audio = ref<boolean>(false)
 const videoMode = ref<'pull' | 'publish'>('pull')
 /** RTSP 拉流传输方式，默认 tcp。 */
 const rtspTransport = ref<'tcp' | 'udp' | 'automatic'>('tcp')
+/**
+ * 播放链路：relay（默认，经服务端 MediaMTX 中转）| direct（终端直连上游 HTTP 端点）。
+ * 默认保持 relay —— 与历史行为一致，direct 是有明确收益时才开的选项（绕开本机网卡瓶颈）。
+ */
+const playMode = ref<'relay' | 'direct'>('relay')
+/** 直连模式下上游 HTTP 基址；留空由后端按流地址主机 + :8080 推导。 */
+const directBase = ref<string>('')
 /** MediaMTX 路径；publish 模式必填。 */
 const mediaMtxPath = ref<string>('')
 const bridgeUrl = ref<string>('ws://172.31.68.227:9090')
@@ -226,6 +233,11 @@ const connParams = computed<Record<string, unknown>>(() => {
       audio: audio.value,
       mode: videoMode.value,
     }
+    // 播放链路：只在非默认（direct）时下发，避免给既有数据源凭空多出一个字段
+    if (playMode.value === 'direct') {
+      params.playMode = 'direct'
+      if (directBase.value.length > 0) params.directBase = directBase.value
+    }
     if (mtxPathNorm.value.length > 0) params.mediaMtxPath = mtxPathNorm.value
     // RTSP 摄像头默认走 TCP 更稳（UDP 易花屏/连不上），仅 RTSP 源下发该字段
     if (streamFamily.value === 'rtsp' && !isPublish.value) params.rtspTransport = rtspTransport.value
@@ -307,6 +319,10 @@ const summaryRows = computed<SummaryRow[]>(() => {
       mono: true,
     })
     rows.push({ label: '首选协议', value: VIDEO_PROTOCOL_LABEL[preferredProtocol.value] })
+    rows.push({
+      label: '播放链路',
+      value: playMode.value === 'direct' ? `终端直连上游${directBase.value ? ` · ${directBase.value}` : ' · 基址自动推导'}` : '经服务端中转',
+    })
     rows.push({ label: '携带音频', value: audio.value ? '是' : '否' })
     if (streamFamily.value === 'rtsp' && !isPublish.value) {
       rows.push({
@@ -553,7 +569,34 @@ function close(): void {
                 </select>
               </div>
               <div class="ma-wizard__note ma-text-xs ma-text-3">
-                WebRTC 需要安全上下文：跨主机用 http 访问看板时会被浏览器拦截，此时请选 HLS。
+                默认不自动降级：首选协议失败会直接显示原因，不会悄悄换成 HLS。
+              </div>
+              <div class="ma-wizard__row">
+                <label class="ma-wizard__label">播放链路</label>
+                <select v-model="playMode" class="ma-wizard__input">
+                  <option value="relay">经服务端中转（默认）</option>
+                  <option value="direct">终端直连上游</option>
+                </select>
+              </div>
+              <div class="ma-wizard__note ma-text-xs ma-text-3">
+                <template v-if="playMode === 'direct'">
+                  终端直接向上游取流，<b>绕开本机网卡</b>（多人同时看板时本机百兆口是硬瓶颈）。
+                  ⚠️ 浏览器播不了 RTMP/RTSP，直连走的是上游的 HTTP-FLV / HLS，
+                  需要上游开了 HTTP 服务（SRS 默认 8080）且终端能访问它；
+                  代价是上游要为每个终端各发一份。
+                </template>
+                <template v-else>
+                  像素流经 MediaMTX 转封装后分发：上游只拉一份（与终端数无关），
+                  代价是全部流量都要过本机网卡。
+                </template>
+              </div>
+              <div v-if="playMode === 'direct'" class="ma-wizard__row">
+                <label class="ma-wizard__label">上游 HTTP 基址</label>
+                <input
+                  v-model.trim="directBase"
+                  class="ma-wizard__input"
+                  placeholder="留空则按流地址主机 + :8080 自动推导"
+                />
               </div>
               <div class="ma-wizard__row">
                 <label class="ma-wizard__label">携带音频</label>

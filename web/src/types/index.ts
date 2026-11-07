@@ -116,6 +116,13 @@ export interface VideoConnParams {
   mode?: 'pull' | 'publish'
   /** RTSP 拉流传输方式：tcp（默认，UDP 在摄像头场景易花屏）| udp | automatic。 */
   rtspTransport?: 'tcp' | 'udp' | 'automatic'
+  /**
+   * 播放链路：relay（默认，经服务端 MediaMTX 中转）| direct（终端直连上游 HTTP 端点）。
+   * 浏览器没有 RTMP/RTSP 协议栈，direct 实际走的是上游的 HTTP-FLV / HLS。
+   */
+  playMode?: 'relay' | 'direct'
+  /** 直连模式下上游 HTTP 服务的基址，如 http://172.31.68.227:8080；留空由后端从流地址推导。 */
+  directBase?: string
 }
 
 export interface ROSConnParams {
@@ -247,6 +254,14 @@ export interface VideoPayload {
   bytesPerSec?: number
   /** 降级后重试首选协议的倒计时（秒）。 */
   retryInSec?: number
+  /**
+   * 播放链路模式：relay（经服务端 MediaMTX 中转）| direct（终端直连上游）。
+   *
+   * 前端必须据此决定是否改写播放地址的 host：embedded 模式下会把 host 改成页面所在主机
+   * （那对 relay 正确，因为 MediaMTX 与后端同机），但对 direct 会把地址指回本机，
+   * 让「直连」悄悄变成「连自己」。direct 时必须跳过改写。
+   */
+  playMode?: 'relay' | 'direct'
   /**
    * 异常原因的人话描述（后端 emitStatus 按场景填充；正常时为空）。
    * 区分「MediaMTX API 不通 / 拉流上游未就绪 / 等待推流端连接」，

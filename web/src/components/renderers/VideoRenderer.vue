@@ -14,7 +14,7 @@ import {
   availableProtocols,
   createBackend,
   fallbackOrder,
-  isPlayableSecureContext,
+  canUseWebRTC,
   negotiateTimeoutMs,
   probePlayable,
   resolvePlayback,
@@ -112,15 +112,21 @@ async function copy(text: string): Promise<void> {
  */
 const playUrls = computed<Partial<Record<VideoProtocol, string>>>(() => {
   const urls = payload.value?.urls ?? {}
+  // 直连模式：地址指向**上游**，绝不能改写成页面所在 host ——
+  // 否则「终端直连上游」会悄悄变成「终端连本机」，且表现为最难的静默失败（连不上但地址看起来是对的）。
+  if (payload.value?.playMode === 'direct') return urls
   if (ui.runtime?.mediaMtx?.embedded !== true) return urls
   return rewritePlayUrlsHost(urls, window.location.hostname)
 })
 
 const playOptions = computed(() => {
   const list = availableProtocols(payload.value).filter((p) => ui.videoBackends.includes(p))
-  // WebRTC 需要安全上下文：http 且非本机访问时 WHEP 用不了，提前剔除候选，
-  // 免得每张卡都白等一个完整超时窗口才降级（note/07 §7.6 的口径，此前该函数无人调用）。
-  if (isPlayableSecureContext()) return list
+  // WebRTC 是否可用按**运行时能力**判断，而不是一律看 isSecureContext：
+  // WHEP 是纯接收（不碰摄像头/麦克风），RTCPeerConnection 并非安全上下文特性
+  // （MDN 只有 getUserMedia / getDisplayMedia 标注了需要安全上下文）。
+  // 用 isSecureContext 一刀切会把 http 跨主机下其实可用的 webrtc 白白剔除，
+  // 用户明明设了 webrtc 却永远落到 hls —— 这正是要避免的静默降级。
+  if (canUseWebRTC()) return list
   return list.filter((p) => p !== 'webrtc')
 })
 const candidateOrder = computed<VideoProtocol[]>(() => fallbackOrder(preferred.value, playOptions.value))

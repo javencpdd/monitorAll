@@ -44,7 +44,7 @@ const WEB = new URL('..', import.meta.url).pathname
 const SRC = join(WEB, 'src')
 
 let pass = 0
-const total = 19
+const total = 20
 function check(name, fn) {
   try {
     fn()
@@ -530,7 +530,10 @@ check('Q. MediaMTX 路径校验行为口径：归一化 + 白名单判对了（�
   assert.ok(/const mtxPathNorm = computed/.test(wiz), '向导缺少 mtxPathNorm（归一化后的路径）')
   const cpAt = wiz.indexOf('const connParams')
   assert.ok(cpAt >= 0, '取不到 connParams')
-  const cpBlock = wiz.slice(cpAt, cpAt + 900)
+  // 边界取「下一个顶层 const」而不是固定字符数：固定窗口（原先写死 900）会因为
+  // 前面插入任何代码而把目标行挤出窗口 → 假红（本次加播放链路字段时就踩到了）。
+  const cpEnd = wiz.indexOf('\nconst ', cpAt + 20)
+  const cpBlock = wiz.slice(cpAt, cpEnd > 0 ? cpEnd : cpAt + 2000)
   assert.ok(
     /params\.mediaMtxPath = mtxPathNorm\.value/.test(cpBlock),
     'connParams 没有提交归一化后的路径 —— 校验与提交用了两个不同的值',
@@ -718,6 +721,44 @@ check('S. 无底图横幅区分「没配 Key」与「配了但加载失败」并
   assert.ok(
     /v-else/.test(fbTpl) && /未配置高德 Key/.test(fbTpl),
     '横幅丢了"未配置 Key"引导分支 —— 不能为了显示错误就把没配 Key 的提示删掉',
+  )
+})
+
+check('T. 播放链路：直连地址不得被 embedded host 改写；WebRTC 不按 isSecureContext 一刀切剔除', () => {
+  // ① VideoRenderer：direct 模式必须跳过 rewritePlayUrlsHost
+  //    否则「终端直连上游」会变成「终端连本机」，且地址看起来是对的 —— 极难查的静默失败
+  const vr = read(join(SRC, 'components/renderers/VideoRenderer.vue'))
+  const urlsBlock = vr.slice(vr.indexOf('const playUrls'), vr.indexOf('const playOptions'))
+  assert.ok(
+    urlsBlock.length > 0 && /playMode\s*===\s*'direct'/.test(urlsBlock) && /return urls/.test(urlsBlock),
+    'VideoRenderer 的 playUrls 没有在 playMode==="direct" 时直接返回原地址 —— 直连会被改写成连本机',
+  )
+
+  // ② WebRTC 候选判定必须走运行时能力检测，而不是 isSecureContext 硬剔
+  const optsBlock = vr.slice(vr.indexOf('const playOptions'), vr.indexOf('let probeTimer'))
+  assert.ok(
+    /canUseWebRTC\(\)/.test(optsBlock),
+    'playOptions 没有用 canUseWebRTC() 判定 —— 回到 isSecureContext 一刀切会把 http 下可用的 webrtc 静默丢弃',
+  )
+  assert.ok(
+    !/isPlayableSecureContext\(\)\s*\)?\s*return list/.test(optsBlock),
+    'playOptions 仍在用 isPlayableSecureContext 直接放行候选 —— 与 canUseWebRTC 口径冲突',
+  )
+  const vu = read(join(SRC, 'utils/video.ts'))
+  assert.ok(
+    /export function canUseWebRTC\(\)/.test(vu) && /window\.RTCPeerConnection/.test(vu),
+    'utils/video.ts 缺 canUseWebRTC()（应按 RTCPeerConnection 是否存在判定，WHEP 不采集设备，不是安全上下文特性）',
+  )
+
+  // ③ 默认不自动降级：用户设了 webrtc 就不能悄悄换成 hls
+  const mf = read(join(SRC, 'renderers/manifests.ts'))
+  assert.ok(
+    /key:\s*'autoDowngrade'[\s\S]{0,220}?default:\s*false/.test(mf),
+    'autoDowngrade 默认不是 false —— 首选协议失败会悄悄降级，违背"除非我主动设置 hls"的口径',
+  )
+  assert.ok(
+    /autoDowngrade:\s*false/.test(mf.slice(mf.indexOf('defaultConfig'))),
+    'defaultConfig.autoDowngrade 不是 false',
   )
 })
 

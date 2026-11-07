@@ -402,6 +402,19 @@ func (a *Adapter) emitStatus(ctx context.Context, channelID string, client media
 		publicHost = a.cfg.MediaMTX.PublicHost
 	}
 	urls := media.BuildPlayURLs(a.cfg, publicHost, path)
+	// 播放链路模式：direct 时改下发上游的 HTTP-FLV / HLS 地址，让终端绕开本机网卡。
+	// 推导不出来时保持 relay，但必须写进 Detail 让用户看见——静默回退正是本项目要消灭的失败。
+	playMode := config.VideoPlayModeRelay
+	directFailed := ""
+	if params.PlayMode == config.VideoPlayModeDirect {
+		playMode = config.VideoPlayModeDirect
+		if direct := media.BuildDirectPlayURLs(params.RtmpURL, path, params.DirectBase); len(direct) > 0 {
+			urls = direct
+		} else {
+			directFailed = "直连地址推导失败（缺少上游流地址或 directBase），当前已回落到经服务端中转"
+			playMode = config.VideoPlayModeRelay
+		}
+	}
 	protocol := media.PickProtocol(params.PreferredProtocol, urls)
 	if _, ok := urls[config.VideoProtocolWebRTC]; !ok {
 		protocol = config.VideoProtocolHLS
@@ -410,6 +423,15 @@ func (a *Adapter) emitStatus(ctx context.Context, channelID string, client media
 	sourceURL := ""
 	if info != nil {
 		sourceURL = info.Raw
+	}
+	detail := videoDetail(client == nil, apiOK, ready, mode, apiBase, lastErr)
+	if directFailed != "" {
+		// 直连推导失败要显式说出来：否则用户以为在直连、实际悄悄走了中转。
+		if detail == "" {
+			detail = directFailed
+		} else {
+			detail = directFailed + "；" + detail
+		}
 	}
 	payload := model.VideoPayload{
 		Protocol:    protocol,
@@ -420,7 +442,8 @@ func (a *Adapter) emitStatus(ctx context.Context, channelID string, client media
 		Ready:       ready,
 		Readers:     readers,
 		BytesPerSec: bytesPerSec,
-		Detail:      videoDetail(client == nil, apiOK, ready, mode, apiBase, lastErr),
+		Detail:      detail,
+		PlayMode:    playMode,
 	}
 	if mode == config.VideoModePublish {
 		// 只在 publish 模式下给推流地址（pull 模式没有「该推到哪里」的概念）。

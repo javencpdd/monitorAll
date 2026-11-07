@@ -41,6 +41,13 @@ type VideoConnParams struct {
 	Mode string `json:"mode,omitempty"`
 	// RTSPTransport 为 RTSP 拉流传输方式：tcp（默认）| udp | automatic。
 	RTSPTransport string `json:"rtspTransport,omitempty"`
+	// PlayMode 为播放链路：relay（默认，经 MediaMTX 转封装）| direct（终端直连上游 HTTP 端点）。
+	// direct 下本进程不再承担像素中转，MediaMTX 仍会被注册（状态与拉流口径不变），
+	// 但下发给终端的播放地址指向上游，从而绕开本机网卡（百兆口）这一瓶颈。
+	PlayMode string `json:"playMode,omitempty"`
+	// DirectBase 为直连模式下上游 HTTP 服务的基址，形如 http://172.31.68.227:8080。
+	// 留空时由 RtmpURL 的 host 推导（端口取 8080，SRS/ZLMediaKit 的 HTTP 默认端口）。
+	DirectBase string `json:"directBase,omitempty"`
 }
 
 // ROSConnParams 为 ROS 类数据源的连接参数。

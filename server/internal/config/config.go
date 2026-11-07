@@ -85,6 +85,12 @@ const (
 	// VideoProtocolFLV 为可选降级协议，仅在配置 flvBase 时启用。
 	VideoProtocolFLV = "flv"
 
+	// VideoPlayModeRelay 为播放链路模式：经 MediaMTX 转封装后由终端播放（默认，与历史行为一致）。
+	VideoPlayModeRelay = "relay"
+	// VideoPlayModeDirect 为播放链路模式：终端直连上游的 HTTP-FLV / HLS 端点，不经过 MediaMTX。
+	// 注意：浏览器无法播放 RTMP/RTSP，直连只能是上游提供的 HTTP 系协议。
+	VideoPlayModeDirect = "direct"
+
 	// PublishProtocolWHIP 为接收推流地址类型：WebRTC WHIP。
 	PublishProtocolWHIP = "whip"
 	// PublishProtocolRTMP 为接收推流地址类型：RTMP。

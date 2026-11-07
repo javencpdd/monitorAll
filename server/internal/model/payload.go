@@ -23,6 +23,12 @@ type VideoPayload struct {
 	// PublishURL 为 publish（接收推流）模式下推流方应推送的地址，形如
 	// rtmp://<host>:<port>/<path>；pull 模式为空。
 	PublishURL string `json:"publishUrl,omitempty"`
+	// PlayMode 为播放链路模式：relay（经 MediaMTX 中转）| direct（终端直连上游）。
+	//
+	// 前端必须据此区分：embedded 模式下播放地址 host 会被改写成「页面所在 host」，
+	// 那对 relay 是对的（MediaMTX 与后端同机），但对 direct 是灾难——会把地址指回本机，
+	// 于是「直连」悄悄变成「连自己」，属于最难查的静默失败。direct 时前端必须跳过改写。
+	PlayMode string `json:"playMode,omitempty"`
 	RetryInSec int    `json:"retryInSec,omitempty"` // 降级后重试首选协议的倒计时
 }
 

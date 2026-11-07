@@ -20,6 +20,11 @@ const (
 	HLSSuffix = "/index.m3u8"
 	// FLVSuffix 为 HTTP-FLV 地址后缀。
 	FLVSuffix = ".flv"
+	// DirectHLSSuffix 为上游（SRS / ZLMediaKit）直连 HLS 播放列表后缀。
+	// 与 MediaMTX 的 HLSSuffix="/index.m3u8" 不同：SRS 的 HLS 地址形如 /live/stream.m3u8。
+	DirectHLSSuffix = ".m3u8"
+	// DirectHTTPPort 为上游 HTTP 服务的默认端口（SRS/ZLMediaKit 的 HTTP 默认 8080）。
+	DirectHTTPPort = 8080
 )
 
 // StreamInfo 为解析后的流媒体地址（rtmp / rtmps / rtsp / rtsps）。
@@ -150,6 +155,36 @@ func BuildPlayURLs(cfg *config.Config, publicHost, path string) map[string]strin
 		}
 		urls[config.VideoProtocolFLV] = strings.TrimRight(flv, "/") + "/" + stream + FLVSuffix
 	}
+	return urls
+}
+
+// BuildDirectPlayURLs 生成「终端直连上游」的播放地址。
+//
+// 为什么需要：relay 模式下全部像素都要经过本机的 MediaMTX 与网卡，
+// 而本机有线口实测只有 100 Mbps，是多人同时看板时的硬天花板；
+// direct 模式让终端直接向上游的 HTTP-FLV / HLS 端点取流，绕开本机网卡这一跳。
+//
+// 硬约束：浏览器没有 RTMP/RTSP 协议栈，**只能**播 HTTP 系协议，
+// 所以这里只产出 flv / hls 两键（不产 webrtc：上游 WebRTC 端口不一定开放）。
+// 推导失败时返回空表，**由调用方显式告知**，绝不静默回落到 relay。
+func BuildDirectPlayURLs(rtmpURL, path, directBase string) map[string]string {
+	urls := make(map[string]string, 2)
+	p := strings.Trim(path, "/")
+	if p == "" {
+		return urls
+	}
+	base := strings.TrimRight(strings.TrimSpace(directBase), "/")
+	if base == "" {
+		info, err := ParseStreamURL(rtmpURL)
+		if err != nil || info == nil || info.Host == "" {
+			return urls
+		}
+		// 上游 HTTP 端口与推流端口（1935/1936）不是同一个，不能沿用 StreamInfo.Port
+		base = "http://" + info.Host + ":" + strconv.Itoa(DirectHTTPPort)
+	}
+	// path 形如 live/m20pro-f：SRS 的端点为 /live/m20pro-f.flv 与 /live/m20pro-f.m3u8
+	urls[config.VideoProtocolFLV] = base + "/" + p + FLVSuffix
+	urls[config.VideoProtocolHLS] = base + "/" + p + DirectHLSSuffix
 	return urls
 }
 

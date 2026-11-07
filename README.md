@@ -121,10 +121,13 @@ cd server && make build && cd ..                 # 产物 server/bin/monitorall
 #    cd server && make build-web && cd ..
 
 # 3. 启动（推荐）：一条命令拉起 MediaMTX + 后端，预检端口、等待就绪并打印访问地址
-./scripts/start-local.sh                          # 二进制缺失时会自动补做步骤 1
+pkill -f monitorall ; ./scripts/start-local.sh      
+                    
+# 二进制缺失时会自动补做步骤 1
 
 # 4. 停止
 ./scripts/stop-local.sh
+ pkill -f monitorall ; ./scripts/stop-local.sh
 ```
 
 <details>
