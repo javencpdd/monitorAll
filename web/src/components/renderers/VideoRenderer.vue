@@ -119,8 +119,21 @@ const playUrls = computed<Partial<Record<VideoProtocol, string>>>(() => {
   return rewritePlayUrlsHost(urls, window.location.hostname)
 })
 
-const playOptions = computed(() => {
-  const list = availableProtocols(payload.value).filter((p) => ui.videoBackends.includes(p))
+/**
+ * 直连 + WebRTC 首选时的候选顺序：FLV(1-2s) 排在 HLS(2-3s) 前。
+ *
+ * relay 路径**不用**这个顺序 —— 那里仍走 webrtc → hls → flv，受本机 flvBase 约束。
+ * direct 的 FLV 来自上游 SRS，与本机是否配了 flvBase 无关。
+ */
+const DIRECT_WEBRTC_FALLBACK_ORDER: readonly VideoProtocol[] = ['webrtc', 'flv', 'hls']
+
+const playOptions = computed<VideoProtocol[]>(() => {
+  const available = availableProtocols(payload.value)
+  // 直连：候选就是**上游实际给出的 URL**。SRS 直连的 FLV 端点不经过本机 MediaMTX，
+  // 不能被 ui.videoBackends（由本机 flvBase 推导，默认只有 webrtc/hls）过滤掉 ——
+  // 那正是"首选 webrtc 却静默落到 HLS"的根因。relay 过滤逻辑保持原样。
+  const list =
+    payload.value?.playMode === 'direct' ? available : available.filter((p) => ui.videoBackends.includes(p))
   // WebRTC 是否可用按**运行时能力**判断，而不是一律看 isSecureContext：
   // WHEP 是纯接收（不碰摄像头/麦克风），RTCPeerConnection 并非安全上下文特性
   // （MDN 只有 getUserMedia / getDisplayMedia 标注了需要安全上下文）。
@@ -129,7 +142,28 @@ const playOptions = computed(() => {
   if (canUseWebRTC()) return list
   return list.filter((p) => p !== 'webrtc')
 })
-const candidateOrder = computed<VideoProtocol[]>(() => fallbackOrder(preferred.value, playOptions.value))
+
+const candidateOrder = computed<VideoProtocol[]>(() =>
+  fallbackOrder(
+    preferred.value,
+    playOptions.value,
+    payload.value?.playMode === 'direct' && preferred.value === 'webrtc'
+      ? DIRECT_WEBRTC_FALLBACK_ORDER
+      : undefined,
+  ),
+)
+
+/**
+ * 是否算"降级"。
+ *
+ * direct + 首选 webrtc 落到 FLV 是**按设计映射**：SRS 不提供 WHEP 或 WHEP 不可用时，
+ * 1-2s 的 HTTP-FLV 是预期口径，不是降级 —— 角标不该写"降级"，也不该启动回切探测。
+ * 其余情况（relay、direct 下真落到 HLS）判定不变。
+ */
+function isDegraded(protocol: VideoProtocol): boolean {
+  if (payload.value?.playMode === 'direct' && preferred.value === 'webrtc' && protocol === 'flv') return false
+  return protocol !== preferred.value
+}
 
 let probeTimer = 0
 
@@ -173,7 +207,7 @@ async function play(protocol: VideoProtocol): Promise<void> {
     el.autoplay = autoplay.value
     if (autoplay.value) await el.play().catch(() => undefined)
     activeProtocol.value = protocol
-    degraded.value = protocol !== preferred.value
+    degraded.value = isDegraded(protocol)
     emit('status', degraded.value ? 'degraded' : 'online')
     startProbe()
   } catch (err) {

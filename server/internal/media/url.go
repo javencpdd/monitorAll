@@ -216,7 +216,17 @@ func BuildPublishURLs(cfg *config.Config, publicHost, path string) map[string]st
 // 注意：这是一次【语义一致性修复，不是修一个正在发生的线上 bug】。
 // BuildPlayURLs 无条件生成 webrtc 与 hls，且 webrtc 永远在 urls 里，因此降级分支当前实际不可达；
 // 只有当 webrtc 变成条件生成时两版才会出现真实分歧。
-func PickProtocol(preferred string, urls map[string]string) string {
+func PickProtocol(preferred string, urls map[string]string, playMode string) string {
+	// direct 模式：浏览器没有 RTMP/RTSP 协议栈，BuildDirectPlayURLs 只产 flv/hls，
+	// 上游的 WebRTC 端口也不保证开放 —— webrtc 在直连下是结构性不可用，不是临时故障。
+	// 用户填 preferred=webrtc 表达的是「低延迟意图」，直连下等价的最低延迟协议是 HTTP-FLV，
+	// 因此映射到 flv 而不是 hls。这是设计映射，不算降级（见 IsDesignProtocolMapping）。
+	// flv 缺失时落到下面的常规顺序（hls），那种才是真降级，必须保留降级标记。
+	if playMode == config.VideoPlayModeDirect &&
+		preferred == config.VideoProtocolWebRTC &&
+		strings.TrimSpace(urls[config.VideoProtocolFLV]) != "" {
+		return config.VideoProtocolFLV
+	}
 	order := []string{config.VideoProtocolWebRTC, config.VideoProtocolHLS, config.VideoProtocolFLV}
 	// 首选置于队首
 	ordered := make([]string, 0, len(order))
@@ -234,4 +244,18 @@ func PickProtocol(preferred string, urls map[string]string) string {
 		}
 	}
 	return config.VideoProtocolHLS
+}
+
+// IsDesignProtocolMapping 判断「首选协议 ≠ 实际协议」是否属于设计映射而非降级。
+//
+// 唯一情形：direct 模式下首选 webrtc、实际选中 flv。直连链路里 webrtc 结构性不可用，
+// flv 是与 webrtc 等价的低延迟替代（用户意图是"低延迟"，不是"必须 WHEP"），
+// 所以不能给卡片打"已降级"角标、也不能安排 30s 后重试首选协议。
+//
+// 其它不一致一律是真降级：direct 下 flv 缺失落到 hls、relay 下 webrtc 不可用、
+// 首选是协议名但地址表里根本没有该键 —— 都保持原有降级标记语义。
+func IsDesignProtocolMapping(preferred, actual, playMode string) bool {
+	return playMode == config.VideoPlayModeDirect &&
+		preferred == config.VideoProtocolWebRTC &&
+		actual == config.VideoProtocolFLV
 }

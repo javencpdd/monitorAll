@@ -75,21 +75,82 @@ func TestBuildPlayURLs(t *testing.T) {
 	}
 }
 
-// TestPickProtocol 校验协议降级顺序：webrtc → hls → flv（C12 / H4，与前端 utils/video.ts 一致）。
+// TestPickProtocol 校验协议选择：relay 走降级顺序 webrtc → hls → flv（C12 / H4，
+// 与前端 utils/video.ts 一致）；direct 下首选 webrtc 映射到 HTTP-FLV（低延迟意图的等价实现）。
 func TestPickProtocol(t *testing.T) {
-	only := map[string]string{"hls": "http://x/index.m3u8"}
-	if got := PickProtocol("webrtc", only); got != "hls" {
-		t.Fatalf("首选不可用时降级到 hls: %s", got)
+	cases := []struct {
+		name      string
+		preferred string
+		urls      map[string]string
+		playMode  string
+		want      string
+	}{
+		{
+			name: "relay_webrtc_可用", preferred: "webrtc",
+			urls:     map[string]string{"webrtc": "w", "hls": "h"},
+			playMode: config.VideoPlayModeRelay, want: config.VideoProtocolWebRTC,
+		},
+		{
+			name: "relay_webrtc_缺失_降到hls", preferred: "webrtc",
+			urls:     map[string]string{"hls": "h"},
+			playMode: config.VideoPlayModeRelay, want: config.VideoProtocolHLS,
+		},
+		{
+			// 锁住 C12 的顺序：webrtc 缺失、hls 与 flv 都在时 relay 必须选 hls，
+			// 改动前（webrtc → flv → hls）这里会返回 flv。
+			name: "relay_webrtc缺失_hls优先于flv", preferred: "webrtc",
+			urls:     map[string]string{"hls": "h", "flv": "f"},
+			playMode: config.VideoPlayModeRelay, want: config.VideoProtocolHLS,
+		},
+		{
+			// 本次修复的主用例：direct 只产 flv/hls，首选 webrtc 必须落到 flv 而不是 hls。
+			name: "direct_webrtc映射到flv", preferred: config.VideoProtocolWebRTC,
+			urls:     map[string]string{"flv": "f", "hls": "h"},
+			playMode: config.VideoPlayModeDirect, want: config.VideoProtocolFLV,
+		},
+		{
+			// direct 下 flv 缺失才是真降级：保持原有 hls 顺序与降级标记。
+			name: "direct_webrtc_flv缺失_真降级hls", preferred: config.VideoProtocolWebRTC,
+			urls:     map[string]string{"hls": "h"},
+			playMode: config.VideoPlayModeDirect, want: config.VideoProtocolHLS,
+		},
+		{
+			// direct 下首选不是 webrtc 时行为与 relay 完全一致，不允许偷换成 flv。
+			name: "direct_首选hls_仍选hls", preferred: config.VideoProtocolHLS,
+			urls:     map[string]string{"flv": "f", "hls": "h"},
+			playMode: config.VideoPlayModeDirect, want: config.VideoProtocolHLS,
+		},
 	}
-	all := map[string]string{"webrtc": "w", "hls": "h"}
-	if got := PickProtocol("webrtc", all); got != "webrtc" {
-		t.Fatalf("首选可用时应选 webrtc: %s", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := PickProtocol(tc.preferred, tc.urls, tc.playMode); got != tc.want {
+				t.Fatalf("preferred=%q playMode=%q: got %q, want %q", tc.preferred, tc.playMode, got, tc.want)
+			}
+		})
 	}
-	// 锁住新顺序的关键用例：webrtc 缺失、hls 与 flv 都在时必须是 hls。
-	// 改动前（webrtc → flv → hls）这里会返回 flv —— FLV 需要额外网关，本项目常态化不可用。
-	noWebrtc := map[string]string{"hls": "h", "flv": "f"}
-	if got := PickProtocol("webrtc", noWebrtc); got != "hls" {
-		t.Fatalf("webrtc 不可用时应降级到 hls（不是 flv）: %s", got)
+}
+
+// TestIsDesignProtocolMapping 锁定降级角标的判定：direct+webrtc→flv 是设计映射，
+// 前端不能显示"已降级"、也不能安排 30s 后重试；其余不一致都要照旧标降级。
+func TestIsDesignProtocolMapping(t *testing.T) {
+	cases := []struct {
+		name                        string
+		preferred, actual, playMode string
+		want                        bool
+	}{
+		{"direct_webrtc_flv", config.VideoProtocolWebRTC, config.VideoProtocolFLV, config.VideoPlayModeDirect, true},
+		{"direct_webrtc_hls_真降级", config.VideoProtocolWebRTC, config.VideoProtocolHLS, config.VideoPlayModeDirect, false},
+		{"relay_webrtc_flv_真降级", config.VideoProtocolWebRTC, config.VideoProtocolFLV, config.VideoPlayModeRelay, false},
+		{"relay_webrtc_hls_真降级", config.VideoProtocolWebRTC, config.VideoProtocolHLS, config.VideoPlayModeRelay, false},
+		{"direct_hls_flv_真降级", config.VideoProtocolHLS, config.VideoProtocolFLV, config.VideoPlayModeDirect, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsDesignProtocolMapping(tc.preferred, tc.actual, tc.playMode); got != tc.want {
+				t.Fatalf("IsDesignProtocolMapping(%q,%q,%q) = %v, want %v",
+					tc.preferred, tc.actual, tc.playMode, got, tc.want)
+			}
+		})
 	}
 }
 

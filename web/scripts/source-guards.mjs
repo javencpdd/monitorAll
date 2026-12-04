@@ -44,7 +44,7 @@ const WEB = new URL('..', import.meta.url).pathname
 const SRC = join(WEB, 'src')
 
 let pass = 0
-const total = 20
+const total = 21
 function check(name, fn) {
   try {
     fn()
@@ -759,6 +759,66 @@ check('T. 播放链路：直连地址不得被 embedded host 改写；WebRTC 不
   assert.ok(
     /autoDowngrade:\s*false/.test(mf.slice(mf.indexOf('defaultConfig'))),
     'defaultConfig.autoDowngrade 不是 false',
+  )
+})
+
+check('U. 直连协议候选：上游 FLV 不被本机 flvBase 过滤、优先于 HLS；按设计映射不误标降级', () => {
+  const vr = read(join(SRC, 'components/renderers/VideoRenderer.vue'))
+  const vu = read(join(SRC, 'utils/video.ts'))
+
+  // ① playUrls：direct 仍必须跳过 embedded host 改写（T 已断言一次，这里钉死防回退）
+  const urlsBlock = vr.slice(vr.indexOf('const playUrls'), vr.indexOf('const playOptions'))
+  assert.ok(
+    /playMode\s*===\s*'direct'/.test(urlsBlock) && /return urls/.test(urlsBlock),
+    'direct 的 playUrls 被改写了 —— 直连上游会悄悄变成连本机',
+  )
+
+  // ② playOptions：direct 取上游实际 URL，relay 仍按 ui.videoBackends 过滤
+  const optsBlock = vr.slice(vr.indexOf('const playOptions'), vr.indexOf('let probeTimer'))
+  assert.ok(
+    /const available = availableProtocols\(payload\.value\)/.test(optsBlock),
+    'direct 分支没有先取 payload 里实际存在的协议',
+  )
+  assert.ok(
+    /playMode\s*===\s*'direct'\s*\?\s*available\s*:\s*available\.filter\(\(p\)\s*=>\s*ui\.videoBackends\.includes\(p\)\)/.test(
+      optsBlock,
+    ),
+    'playOptions 的 direct 分支没有放开上游 flv，或把 relay 的 videoBackends 过滤一起删了',
+  )
+  assert.ok(/canUseWebRTC\(\)/.test(optsBlock), 'canUseWebRTC() 运行时能力判定必须留在 playOptions 里')
+
+  // ③ 候选顺序：direct+webrtc 时 flv 在 hls 前；relay 的默认顺序不变
+  const orderLine = vr.match(/DIRECT_WEBRTC_FALLBACK_ORDER[^=]*=\s*\[([^\]]+)\]/)?.[1] ?? ''
+  const names = [...orderLine.matchAll(/'([^']+)'/g)].map((m) => m[1])
+  assert.ok(
+    names.indexOf('flv') >= 0 && names.indexOf('hls') >= 0 && names.indexOf('flv') < names.indexOf('hls'),
+    `direct+webrtc 的候选顺序里 flv 不在 hls 前：${names.join(' → ') || '（没解析到顺序数组）'}`,
+  )
+  assert.ok(
+    /playMode\s*===\s*'direct'\s*&&\s*preferred\.value\s*===\s*'webrtc'[\s\S]{0,180}DIRECT_WEBRTC_FALLBACK_ORDER/.test(vr),
+    'candidateOrder 没有在 direct+webrtc 时启用低延迟顺序',
+  )
+  assert.ok(
+    /export function fallbackOrder\([\s\S]{0,260}base: readonly VideoProtocol\[\] = \['webrtc', 'hls', 'flv'\]/.test(vu),
+    'fallbackOrder 的默认 base 不再是 webrtc → hls → flv（relay 口径被破坏）',
+  )
+
+  // ④ degraded：direct+webrtc+flv 是按设计映射，不算降级；其它判定不变
+  assert.ok(
+    /playMode\s*===\s*'direct'\s*&&\s*preferred\.value\s*===\s*'webrtc'\s*&&\s*protocol\s*===\s*'flv'\)\s*return false/.test(vr),
+    'degraded 判定没有把 direct+webrtc+flv 视为设计映射',
+  )
+  assert.ok(/degraded\.value\s*=\s*isDegraded\(protocol\)/.test(vr), 'play() 没有走 isDegraded()')
+  assert.ok(
+    !/degraded\.value\s*=\s*protocol\s*!==\s*preferred\.value/.test(vr),
+    'play() 仍在用裸的 protocol !== preferred 判定 —— 直连 FLV 会被误标降级',
+  )
+
+  // ⑤ 向导文案：直连下要解释 webrtc → HTTP-FLV 的映射，否则用户会困惑
+  const wizard = read(join(SRC, 'components/config/DataSourceWizard.vue'))
+  assert.ok(
+    /playMode\s*===\s*'direct'[\s\S]{0,80}直连自动走 HTTP-FLV/.test(wizard),
+    '向导的 webrtc 选项在直连模式下没有"直连自动走 HTTP-FLV"说明',
   )
 })
 

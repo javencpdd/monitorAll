@@ -563,7 +563,9 @@ function close(): void {
               <div class="ma-wizard__row">
                 <label class="ma-wizard__label">首选协议</label>
                 <select v-model="preferredProtocol" class="ma-wizard__input">
-                  <option value="webrtc">WebRTC（默认，≤0.5s）</option>
+                  <option value="webrtc">
+                    WebRTC（默认，≤0.5s）<template v-if="playMode === 'direct'">（直连自动走 HTTP-FLV）</template>
+                  </option>
                   <option value="hls">HLS（2-3s）</option>
                   <option value="flv">HTTP-FLV（需外部网关）</option>
                 </select>

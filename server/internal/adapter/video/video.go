@@ -415,8 +415,12 @@ func (a *Adapter) emitStatus(ctx context.Context, channelID string, client media
 			playMode = config.VideoPlayModeRelay
 		}
 	}
-	protocol := media.PickProtocol(params.PreferredProtocol, urls)
-	if _, ok := urls[config.VideoProtocolWebRTC]; !ok {
+	protocol := media.PickProtocol(params.PreferredProtocol, urls, playMode)
+	// 原先这里硬判「地址表里没有 webrtc 就改 hls」。direct 模式恰好只有 flv/hls，
+	// 这条会把 PickProtocol 特意选出的 flv 又改回 hls —— 正是"首选 webrtc 落到 HLS"的直接原因。
+	// 改成只兜底「选中的协议在地址表里不存在」：PickProtocol 只会返回可用键，
+	// relay 模式地址表恒定含 webrtc（BuildPlayURLs 无条件生成），因此 relay 行为不变。
+	if _, ok := urls[protocol]; !ok {
 		protocol = config.VideoProtocolHLS
 	}
 
@@ -450,8 +454,9 @@ func (a *Adapter) emitStatus(ctx context.Context, channelID string, client media
 		// 无论 ready 与否都给：推流断了之后前端要靠它告诉用户往哪推。
 		payload.PublishURL = media.BuildPublishURLs(a.cfg, publicHost, path)[config.PublishProtocolRTMP]
 	}
-	if protocol != params.PreferredProtocol {
-		// 首选协议不可用时给出降级标记（前端据此显示角标）
+	if protocol != params.PreferredProtocol && !media.IsDesignProtocolMapping(params.PreferredProtocol, protocol, playMode) {
+		// 首选协议不可用时给出降级标记（前端据此显示角标）。
+		// direct+webrtc→flv 是设计映射（低延迟意图在直连链路的等价实现），不是降级。
 		payload.DegradedFrom = params.PreferredProtocol
 		payload.DegradedReason = "preferred protocol unavailable"
 		payload.State = stateDegraded

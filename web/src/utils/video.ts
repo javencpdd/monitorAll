@@ -251,11 +251,18 @@ export function availableProtocols(payload: VideoPayload | undefined): VideoProt
 }
 
 /**
- * 计算降级顺序：首选协议在前，其后按 webrtc → hls → flv 的固定优先串。
+ * 计算降级顺序：首选协议在前，其后按 `base` 的优先串。
  * 只会包含实际有 URL 的协议。
+ *
+ * `base` 默认 webrtc → hls → flv（relay / `resolvePlayback` 的既有口径，不可改）。
+ * 直连 + webrtc 首选时调用方传入 `['webrtc','flv','hls']`：上游 SRS 的 FLV(1-2s)
+ * 比 HLS(2-3s) 低延迟，且 direct 的 flv 来自上游、不依赖本机 flvBase。
  */
-export function fallbackOrder(preferred: VideoProtocol, available: readonly VideoProtocol[]): VideoProtocol[] {
-  const base: VideoProtocol[] = ['webrtc', 'hls', 'flv']
+export function fallbackOrder(
+  preferred: VideoProtocol,
+  available: readonly VideoProtocol[],
+  base: readonly VideoProtocol[] = ['webrtc', 'hls', 'flv'],
+): VideoProtocol[] {
   const ordered: VideoProtocol[] = []
   const push = (p: VideoProtocol): void => {
     if (available.includes(p) && !ordered.includes(p)) ordered.push(p)

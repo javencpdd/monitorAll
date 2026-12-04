@@ -66,6 +66,18 @@ monitorAll/
 
 ## 首次 clone 后先做什么
 
+```bash
+# 默认分支是 v3；clone 完立刻复制配置（server/config.yaml 含本机信息，不入版本库）
+git clone -b v3 https://github.com/javencpdd/monitorAll.git
+cd monitorAll
+cp server/config.example.yaml server/config.yaml
+```
+
+> ⚠️ 这一步不能跳过：全新 clone 里**没有** `server/config.yaml`，而启动脚本默认读它。
+> 且 example 是 **Docker 取值**（`apiBase: http://mediamtx:9997`、`portRtmp: 1936`、
+> `publicScheme: auto`、`encryption: auto`），裸跑必须按下方「裸跑配置要点」改成
+> `127.0.0.1:9997` / `1935` / `http` / `never`，否则后端连不上 MediaMTX 或画面被证书拦住。
+
 ### 环境要求
 
 | 部署方式 | 必需 | 说明 |
@@ -114,20 +126,21 @@ monitorAll/
 # 0. 若 Docker 栈正在运行，先停掉（否则 8080/8888/9997 端口冲突）
 cd deploy && ./stop.sh && cd ..
 
-# 1. 全新 clone 必做：编译后端单二进制（server/bin/ 不入版本库，必须本地编译）
+# 1. 全新 clone 必做：复制配置并改成裸跑取值（见上方「首次 clone 后先做什么」+ 下方配置表）
+cp server/config.example.yaml server/config.yaml
+
+# 2. 编译后端单二进制（server/bin/ 不入版本库，必须本地编译）
 cd server && make build && cd ..                 # 产物 server/bin/monitorall
 
-# 2. 只有改过 web/ 前端源码时才需要重建前端产物；仓库已自带 dist，其余情况整行跳过
+# 3. 只有改过 web/ 前端源码时才需要重建前端产物；仓库已自带 dist，其余情况整行跳过
 #    cd server && make build-web && cd ..
 
-# 3. 启动（推荐）：一条命令拉起 MediaMTX + 后端，预检端口、等待就绪并打印访问地址
-pkill -f monitorall ; ./scripts/start-local.sh      
-                    
-# 二进制缺失时会自动补做步骤 1
+# 4. 启动：一条命令拉起 MediaMTX + 后端，预检端口、等待就绪并打印访问地址
+./scripts/start-local.sh
+# 二进制缺失时会自动补做步骤 2；脚本会预检端口并复用仍在运行的 MediaMTX
 
-# 4. 停止
+# 5. 停止
 ./scripts/stop-local.sh
- pkill -f monitorall ; ./scripts/stop-local.sh
 ```
 
 <details>
@@ -167,8 +180,8 @@ cd deploy && ./diag.sh                                 # 视频链路逐项自�
 > MediaMTX 侧配置（`mediamtx/mediamtx.yml`）必须 `api: true`；且 `api` 权限的 `ips` 要包含 `127.0.0.1`（裸跑后端从本机访问）。
 > 若出现 `401 authentication error`，就是这两项之一没满足——详见 `deploy/diag.sh` 的输出提示。
 
-> 首次以 HTTPS 访问前，先访问 `/trust` 信任自签证书（否则浏览器会拦截 WebRTC / HLS）。
-> 纯 HTTP 下 **WebRTC 不可用**，视频卡片首选协议请选 **HLS**。
+> 首次以 HTTPS 访问前，先访问 `/trust` 信任自签证书。
+> 首选协议默认是 **WebRTC（WHEP，≤0.5s）**，纯 HTTP 跨主机也可用（WHEP 只接收、不采集本地设备，`RTCPeerConnection` 不是安全上下文特性）；平台**默认不自动降级**——连不上会显示真实原因，由你手动切换。要长期用 HLS（2-3s）就在卡片配置里把首选协议改成 HLS。直连模式下的 webrtc 首选会自动走 HTTP-FLV，见下文。
 
 ## 快速开始（Docker Compose，推荐）
 
@@ -314,6 +327,15 @@ mediamtx:
 
 配置后视频播放器会启用 FLV 后端（`mpegts.js`），无需改代码。
 
+**播放链路：中转 vs 直连**（数据源向导「播放链路」一项）：
+
+| 模式 | 链路 | 适用 |
+|---|---|---|
+| `relay` 经服务端中转（默认） | 终端 → MediaMTX → 上游；上游只拉一份，但全部像素过本机网卡 | 单人 / 本机百兆口够用 |
+| `direct` 终端直连上游 | 终端 → 上游 SRS 的 HTTP-FLV / HLS，**绕开本机网卡**；上游要为每终端各发一份 | 多人同时看、本机网卡成为瓶颈 |
+
+直连需要上游开了 HTTP 服务（SRS 默认 8080）且各终端能访问它；地址由流地址主机 + `:8080` 推导，也可在向导里显式填「上游 HTTP 基址」。浏览器没有 RTMP/RTSP 协议栈，所以直连只有 flv / hls 两路。**直连下首选 webrtc 会自动映射到 HTTP-FLV（1-2s），不算降级、不显示降级角标**——webrtc 在直连链路里结构性不可用，flv 是等价的低延迟替代。
+
 补充三条：
 
 - **RTSP 源**：默认走 **TCP** 传输（UDP 易花屏 / 连不上），新建数据源时可切换；地址支持 `rtsp://user:pass@host:554/…`，凭据会完整保留。
@@ -330,7 +352,7 @@ make test    # go test（含 Frame 归一化 / 引用计数 / 限流 / 退避 / 
 make smoke   # 冒烟自测（启动 → 探活 → 默认看板 → 前端产物）
 ```
 
-前端另有 **19 条源码级回归守卫**——守的都是 `vue-tsc` 抓不到的运行期 / 静默失败缺陷（改回旧写法必红）：
+前端另有 **21 条源码级回归守卫**——守的都是 `vue-tsc` 抓不到的运行期 / 静默失败缺陷（改回旧写法必红），含直连地址不被改写、直连 FLV 候选不被本机 `flvBase` 过滤：
 
 ```bash
 cd web
